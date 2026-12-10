@@ -1,0 +1,23 @@
+name: Branch name
+
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  validate-branch-name:
+    name: Validate branch name
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check conventional-commit prefix
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ ! "$HEAD_REF" =~ ^(feat|fix|perf|docs|test|ci|chore|refactor|style|build)/. ]]; then
+            echo "::error::Branch '$HEAD_REF' must start with one of: feat/, fix/, perf/, docs/, test/, ci/, chore/, refactor/, style/, build/"
+            exit 1
+          fi

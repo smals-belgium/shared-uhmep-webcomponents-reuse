@@ -1,0 +1,51 @@
+{
+  "name": "@smals/shared-uhmep-webcomponents-reuse",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "eslint .",
+    "test": "jest",
+    "build": "ngc -p tsconfig.lib.json",
+    "format": "prettier --write \"**/*.{ts,js,mjs,html,scss,json,md,yml}\"",
+    "format:check": "prettier --check \"**/*.{ts,js,mjs,html,scss,json,md,yml}\""
+  },
+  "dependencies": {
+    "@angular/cdk": "22.3.2",
+    "@angular/common": "^22.0.0",
+    "@angular/core": "^22.0.0",
+    "@angular/material": "22.3.2",
+    "@myhealth-belgium/design-kit": "^4.1.0",
+    "@myhealth-belgium/myhealth-additional-ui-components": "^2.1.0",
+    "@ngx-translate/core": "^16.0.4",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0"
+  },
+  "devDependencies": {
+    "@angular/compiler": "^22.0.0",
+    "@angular/compiler-cli": "^22.0.0",
+    "@angular/forms": "^22.0.0",
+    "@angular/platform-browser": "^22.0.0",
+    "@eslint/js": "^9.26.0",
+    "@types/jest": "^29.5.12",
+    "@types/node": "^22.5.5",
+    "angular-eslint": "^22.0.0",
+    "eslint": "^9.26.0",
+    "jest": "^30.4.2",
+    "jest-environment-jsdom": "^30.4.1",
+    "jest-preset-angular": "^17.0.0",
+    "prettier": "^3.6.2",
+    "ts-node": "^10.9.2",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.62.1"
+  },
+  "overrides": {
+    "@myhealth-belgium/design-kit": {
+      "@angular/material": "$@angular/material"
+    },
+    "@myhealth-belgium/myhealth-additional-ui-components": {
+      "@angular/core": "$@angular/core",
+      "@angular/common": "$@angular/common",
+      "@angular/material": "$@angular/material"
+    }
+  }
+}
