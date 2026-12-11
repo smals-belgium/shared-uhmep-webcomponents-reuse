@@ -1,4 +1,4 @@
-﻿import { TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { CLIENT_ID } from './auth-constants';
 import { Discipline, IdToken, OIDC, Role } from './auth.models';
@@ -193,14 +193,29 @@ describe('WcAuthService', () => {
       await expect(firstValueFrom(service.isOrganization())).resolves.toBe(false);
     });
 
-    it('shouldRefreshClassification_whenInitIsCalledAgain', async () => {
+    it('shouldNotReplayPreviousClassification_whenSubscribingRightAfterInitIsCalledAgain', async () => {
       const { service } = createService({ idToken: idToken({ nurse: { recognised: true, nihii11: '1' } }) });
       await expect(firstValueFrom(service.isProfessional())).resolves.toBe(true);
 
-      service.init(jest.fn().mockResolvedValue(accessTokenWithRoles()), () => ({}) as IdToken);
+      service.init(jest.fn().mockResolvedValue(accessTokenWithRoles()), () => idToken({ hospital: {} }));
+      const afterSwitch = firstValueFrom(service.isProfessional());
 
-      await expect(firstValueFrom(service.isPatient())).resolves.toBe(true);
-      await expect(firstValueFrom(service.isProfessional())).resolves.toBe(false);
+      await expect(afterSwitch).resolves.toBe(false);
+    });
+
+    it('shouldComplete_whenInitIsCalledAgainAfterSubscribing', async () => {
+      const { service } = createService({ idToken: idToken({ nurse: { recognised: true, nihii11: '1' } }) });
+      const emissions: boolean[] = [];
+      let completed = false;
+      service.isOrganization().subscribe({ next: value => emissions.push(value), complete: () => (completed = true) });
+      await Promise.resolve();
+      await new Promise(resolve => setTimeout(resolve));
+
+      service.init(jest.fn().mockResolvedValue(accessTokenWithRoles()), () => idToken({ organizations: [{}] }));
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(emissions).toEqual([false]);
+      expect(completed).toBe(true);
     });
   });
 

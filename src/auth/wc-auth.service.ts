@@ -1,16 +1,5 @@
-﻿import { inject, Injectable } from '@angular/core';
-import {
-  BehaviorSubject,
-  catchError,
-  combineLatest,
-  defer,
-  filter,
-  first,
-  Observable,
-  of,
-  shareReplay,
-  switchMap,
-} from 'rxjs';
+import { inject, Injectable } from '@angular/core';
+import { BehaviorSubject, catchError, combineLatest, defer, first, Observable, of, shareReplay, switchMap } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { AuthService } from './auth.service';
 import { AccessToken, Discipline, IdToken, OIDC, ResourceAccess, Role, UserProfile } from './auth.models';
@@ -23,9 +12,14 @@ import {
 import { FHIR_GATEWAY_CLIENT_ID } from './auth.tokens';
 import { decodeJwtPayload } from './jwt';
 
-interface AuthContext {
+interface ContextSource {
   getAccessToken: (audience?: string) => Promise<string | null>;
   getIdToken?: () => IdToken;
+}
+
+interface AuthContext extends ContextSource {
+  classification$: Observable<Classification>;
+  isPatient$: Observable<boolean>;
 }
 
 interface Classification {
@@ -43,7 +37,15 @@ export class WcAuthService extends AuthService {
   }
 
   override init(getAccessToken: (audience?: string) => Promise<string | null>, getIdToken?: () => IdToken): void {
-    this.context$.next({ getAccessToken, getIdToken });
+    const source = { getAccessToken, getIdToken };
+    this.context$.next({
+      ...source,
+      classification$: this.classificationOf(source).pipe(shareReplay(1)),
+      isPatient$: this.claimsOf(source).pipe(
+        map(claims => !claims?.userProfile),
+        shareReplay(1)
+      ),
+    });
   }
 
   override getAccessToken(audience?: string): Observable<string | null> {
@@ -62,61 +64,25 @@ export class WcAuthService extends AuthService {
     return decodeJwtPayload<T>(token);
   }
 
-  private readonly classification$: Observable<Classification> = this.context$.pipe(
-    filter(context => context !== null),
-    switchMap(context =>
-      combineLatest([this.claimsOf(context), this.resourceAccessOf(context, this.exchangeToClientId)]).pipe(
-        map(([claims, access]) => ({
-          isProfessional: this.userProfileHasProfessionalKey(claims?.userProfile, access?.resource_access),
-          isOrganization: this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access),
-        }))
-      )
-    ),
-    shareReplay(1)
-  );
-
-  private readonly isPatient$ = this.context$.pipe(
-    filter(context => context !== null),
-    switchMap(context => this.claimsOf(context)),
-    map(claims => !claims?.userProfile),
-    shareReplay(1)
-  );
-
-  private readonly isProfessional$ = this.classification$.pipe(
-    map(({ isProfessional, isOrganization }) => isProfessional && !isOrganization)
-  );
-
-  private readonly isOrganizationAndNotActingForProfessional$ = this.classification$.pipe(
-    map(({ isProfessional, isOrganization }) => !isProfessional && isOrganization)
-  );
-
-  private readonly isOrganizationAndActingForProfessional$ = this.classification$.pipe(
-    map(({ isProfessional, isOrganization }) => isProfessional && isOrganization)
-  );
-
-  private readonly isOrganizationPossiblyActingForProfessional$ = this.classification$.pipe(
-    map(({ isOrganization }) => isOrganization)
-  );
   override isProfessional(): Observable<boolean> {
-    return this.isProfessional$;
+    return this.classification().pipe(map(({ isProfessional, isOrganization }) => isProfessional && !isOrganization));
   }
 
   override isOrganization(): Observable<boolean> {
-    return this.isOrganizationPossiblyActingForProfessional$;
+    return this.classification().pipe(map(({ isOrganization }) => isOrganization));
   }
 
   override isOrganizationAndNotActingForProfessional(): Observable<boolean> {
-    return this.isOrganizationAndNotActingForProfessional$;
+    return this.classification().pipe(map(({ isProfessional, isOrganization }) => !isProfessional && isOrganization));
   }
 
   override isOrganizationAndActingForProfessional(): Observable<boolean> {
-    return this.isOrganizationAndActingForProfessional$;
+    return this.classification().pipe(map(({ isProfessional, isOrganization }) => isProfessional && isOrganization));
   }
 
   override isPatient(): Observable<boolean> {
-    return this.isPatient$;
+    return this.currentContext().pipe(switchMap(context => context.isPatient$));
   }
-
   override discipline(): Observable<Discipline> {
     return this.getClaims().pipe(
       map(claims => {
@@ -143,6 +109,19 @@ export class WcAuthService extends AuthService {
     return this.getClaims().pipe(map(claims => this.findOrganization(claims)?.oidc ?? null));
   }
 
+  private classification(): Observable<Classification> {
+    return this.currentContext().pipe(switchMap(context => context.classification$));
+  }
+
+  private classificationOf(source: ContextSource): Observable<Classification> {
+    return combineLatest([this.claimsOf(source), this.resourceAccessOf(source, this.exchangeToClientId)]).pipe(
+      map(([claims, access]) => ({
+        isProfessional: this.userProfileHasProfessionalKey(claims?.userProfile, access?.resource_access),
+        isOrganization: this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access),
+      }))
+    );
+  }
+
   private currentContext(): Observable<AuthContext> {
     return this.context$.pipe(
       first(context => context !== null),
@@ -150,13 +129,13 @@ export class WcAuthService extends AuthService {
     );
   }
 
-  private claimsOf(context: AuthContext): Observable<IdToken | null> {
+  private claimsOf(context: ContextSource): Observable<IdToken | null> {
     return defer(async () =>
       typeof context.getIdToken === 'function' ? context.getIdToken() : context.getAccessToken()
     ).pipe(map(token => (typeof token === 'string' ? this.decodeJwt<IdToken>(token) : token)));
   }
 
-  private resourceAccessOf(context: AuthContext, audience: string): Observable<AccessToken | null> {
+  private resourceAccessOf(context: ContextSource, audience: string): Observable<AccessToken | null> {
     return defer(() => context.getAccessToken(audience)).pipe(
       map(token => (token === null ? null : this.decodeJwt<AccessToken>(token))),
       catchError(() => of(null))

@@ -139,6 +139,18 @@ describe('AlertComponent', () => {
     expect(projectedContent()).toBeNull();
   });
 
+  it('shouldShowMessage_whenNoTitleAndNoSubtitleAreProvided', () => {
+    render({ message: 'test.message' });
+
+    expect(text()).toContain('Translated message');
+  });
+
+  it('shouldShowMessageAndRetry_whenNoTitleAndNotDismissible', () => {
+    render({ message: 'test.message', dismissible: false });
+
+    expect(text()).toContain('Translated message');
+    expect(retryButton()).not.toBeNull();
+  });
   it('shouldOpenAndCloseDetails_whenExpandControlIsClicked', () => {
     render({
       title: 'test.title',
