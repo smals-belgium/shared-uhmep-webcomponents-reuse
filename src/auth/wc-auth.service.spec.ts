@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+﻿import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { CLIENT_ID } from './auth-constants';
 import { Discipline, IdToken, OIDC, Role } from './auth.models';
@@ -113,6 +113,15 @@ describe('WcAuthService', () => {
       await expect(firstValueFrom(service.getConnectedOrganizationNihii())).resolves.toBe('71000000');
     });
 
+    it('shouldResolveNihiiFromSameEntryAsOidc_whenMultipleOrganizationsAreGiven', async () => {
+      const { service } = createService({
+        idToken: idToken({
+          organizations: [{ other: { nihii: 'wrong' } }, { [OIDC.Hospital]: { nihii: 'right' } }],
+        }),
+      });
+
+      await expect(firstValueFrom(service.getConnectedOrganizationNihii())).resolves.toBe('right');
+    });
     it('shouldReturnNullAndUndefined_whenUserHasNoOrganization', async () => {
       const { service } = createService({ idToken: idToken({ physician: { recognised: true, nihii11: '1' } }) });
 
@@ -166,6 +175,32 @@ describe('WcAuthService', () => {
 
       await expect(firstValueFrom(service.isOrganization())).resolves.toBe(true);
       await expect(firstValueFrom(service.isOrganizationAndActingForProfessional())).resolves.toBe(true);
+    });
+
+    it('shouldStillClassify_whenGatewayTokenIsNull', async () => {
+      const service = TestBed.inject(WcAuthService);
+      service.init(jest.fn().mockResolvedValue(null), () => idToken({ nurse: { recognised: true, nihii11: '1' } }));
+
+      await expect(firstValueFrom(service.isProfessional())).resolves.toBe(true);
+      await expect(firstValueFrom(service.isOrganization())).resolves.toBe(false);
+    });
+
+    it('shouldNotThrow_whenResourceAccessHasNoEntryForClient', async () => {
+      const token = jwt({ resource_access: { other: { roles: ['admin'] } } });
+      const { service } = createService({ idToken: {} as IdToken, accessToken: token });
+
+      await expect(firstValueFrom(service.isProfessional())).resolves.toBe(false);
+      await expect(firstValueFrom(service.isOrganization())).resolves.toBe(false);
+    });
+
+    it('shouldRefreshClassification_whenInitIsCalledAgain', async () => {
+      const { service } = createService({ idToken: idToken({ nurse: { recognised: true, nihii11: '1' } }) });
+      await expect(firstValueFrom(service.isProfessional())).resolves.toBe(true);
+
+      service.init(jest.fn().mockResolvedValue(accessTokenWithRoles()), () => ({}) as IdToken);
+
+      await expect(firstValueFrom(service.isPatient())).resolves.toBe(true);
+      await expect(firstValueFrom(service.isProfessional())).resolves.toBe(false);
     });
   });
 

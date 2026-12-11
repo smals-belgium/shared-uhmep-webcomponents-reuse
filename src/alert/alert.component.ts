@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, contentChild, input, output } from '@angular/core';
+﻿import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { TranslateModule } from '@ngx-translate/core';
 import { AlertComponent as MhAlertComponent } from '@myhealth-belgium/myhealth-additional-ui-components';
 import { AlertType } from '../interfaces/alert.interface';
@@ -48,8 +48,6 @@ export class AlertComponent {
       return 'pinned';
     }
   });
-  readonly contentRef = contentChild('content');
-  readonly hasContent = computed(() => !!this.contentRef());
 
   clickRetry = output<void>();
   clickClose = output<void>();

@@ -1,4 +1,4 @@
-<mh-alert
+﻿<mh-alert
   [usage]="severity()"
   [backgroundColor]="'color'"
   [alertTitle]="title() ? (title()! | translate) : undefined"
@@ -20,9 +20,7 @@
     </div>
   }
 
-  @if (hasContent()) {
-    <div alert-details>
-      <ng-content></ng-content>
-    </div>
-  }
+  <div alert-details>
+    <ng-content></ng-content>
+  </div>
 </mh-alert>

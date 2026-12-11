@@ -1,4 +1,4 @@
-import { Component, input } from '@angular/core';
+﻿import { Component, input } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -22,7 +22,7 @@ type MessageInput = string | { value: string; isTranslated: boolean };
       (clickClose)="closeCount = closeCount + 1"
       (clickRetry)="retryCount = retryCount + 1">
       @if (projectedText()) {
-        <p #content class="projected">{{ projectedText() }}</p>
+        <p class="projected">{{ projectedText() }}</p>
       }
     </app-alert>
   `,

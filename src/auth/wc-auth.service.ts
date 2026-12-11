@@ -1,8 +1,9 @@
-import { inject, Injectable } from '@angular/core';
+﻿import { inject, Injectable } from '@angular/core';
 import {
   BehaviorSubject,
   catchError,
   combineLatest,
+  defer,
   filter,
   first,
   Observable,
@@ -22,12 +23,19 @@ import {
 import { FHIR_GATEWAY_CLIENT_ID } from './auth.tokens';
 import { decodeJwtPayload } from './jwt';
 
+interface AuthContext {
+  getAccessToken: (audience?: string) => Promise<string | null>;
+  getIdToken?: () => IdToken;
+}
+
+interface Classification {
+  isProfessional: boolean;
+  isOrganization: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class WcAuthService extends AuthService {
-  private _getAccessToken!: (audience?: string) => Promise<string | null>;
-  private _getIdToken!: () => IdToken;
-
-  private readonly ready$ = new BehaviorSubject<boolean>(false);
+  private readonly context$ = new BehaviorSubject<AuthContext | null>(null);
   private readonly exchangeToClientId = inject(FHIR_GATEWAY_CLIENT_ID);
 
   constructor() {
@@ -35,89 +43,60 @@ export class WcAuthService extends AuthService {
   }
 
   override init(getAccessToken: (audience?: string) => Promise<string | null>, getIdToken?: () => IdToken): void {
-    this._getAccessToken = getAccessToken;
-
-    if (getIdToken) {
-      this._getIdToken = getIdToken;
-    }
-    this.ready$.next(true);
+    this.context$.next({ getAccessToken, getIdToken });
   }
 
   override getAccessToken(audience?: string): Observable<string | null> {
-    return this.ready$.pipe(
-      first(ready => ready),
-      switchMap(() => this._getAccessToken(audience))
-    );
+    return this.currentContext().pipe(switchMap(context => context.getAccessToken(audience)));
   }
 
   override getClaims() {
-    return this.getIdToken().pipe(
-      map(token => (typeof token === 'string' ? this.decodeJwt<IdToken>(token) : token)),
-      shareReplay(1)
-    );
+    return this.currentContext().pipe(switchMap(context => this.claimsOf(context)));
   }
 
   getResourceAccess(audience: string) {
-    return this.getAccessToken(audience).pipe(
-      filter(token => token !== null),
-      map(token => this.decodeJwt<AccessToken>(token)),
-      catchError(() => of(null))
-    );
+    return this.currentContext().pipe(switchMap(context => this.resourceAccessOf(context, audience)));
   }
 
   decodeJwt<T>(token: string): T {
     return decodeJwtPayload<T>(token);
   }
 
-  private readonly isProfessional$ = combineLatest([
-    this.getClaims(),
-    this.getResourceAccess(this.exchangeToClientId),
-  ]).pipe(
-    map(([claims, access]) => {
-      const isProfessional = this.userProfileHasProfessionalKey(claims?.userProfile, access?.resource_access);
-      const isOrganization = this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access);
-      return isProfessional && !isOrganization;
-    }),
+  private readonly classification$: Observable<Classification> = this.context$.pipe(
+    filter(context => context !== null),
+    switchMap(context =>
+      combineLatest([this.claimsOf(context), this.resourceAccessOf(context, this.exchangeToClientId)]).pipe(
+        map(([claims, access]) => ({
+          isProfessional: this.userProfileHasProfessionalKey(claims?.userProfile, access?.resource_access),
+          isOrganization: this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access),
+        }))
+      )
+    ),
     shareReplay(1)
   );
 
-  private readonly isOrganizationAndNotActingForProfessional$ = combineLatest([
-    this.getClaims(),
-    this.getResourceAccess(this.exchangeToClientId),
-  ]).pipe(
-    map(([claims, access]) => {
-      const isProfessional = this.userProfileHasProfessionalKey(claims?.userProfile, access?.resource_access);
-      const isOrganization = this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access);
-      return !isProfessional && isOrganization;
-    }),
-    shareReplay(1)
-  );
-
-  private readonly isOrganizationAndActingForProfessional$ = combineLatest([
-    this.getClaims(),
-    this.getResourceAccess(this.exchangeToClientId),
-  ]).pipe(
-    map(([claims, access]) => {
-      const isProfessional = this.userProfileHasProfessionalKey(claims?.userProfile, access?.resource_access);
-      const isOrganization = this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access);
-      return isProfessional && isOrganization;
-    }),
-    shareReplay(1)
-  );
-
-  private readonly isOrganizationPossiblyActingForProfessional$ = combineLatest([
-    this.getClaims(),
-    this.getResourceAccess(this.exchangeToClientId),
-  ]).pipe(
-    map(([claims, access]) => this.userProfileHasOrganizationKey(claims?.userProfile, access?.resource_access)),
-    shareReplay(1)
-  );
-
-  private readonly isPatient$ = this.getClaims().pipe(
+  private readonly isPatient$ = this.context$.pipe(
+    filter(context => context !== null),
+    switchMap(context => this.claimsOf(context)),
     map(claims => !claims?.userProfile),
     shareReplay(1)
   );
 
+  private readonly isProfessional$ = this.classification$.pipe(
+    map(({ isProfessional, isOrganization }) => isProfessional && !isOrganization)
+  );
+
+  private readonly isOrganizationAndNotActingForProfessional$ = this.classification$.pipe(
+    map(({ isProfessional, isOrganization }) => !isProfessional && isOrganization)
+  );
+
+  private readonly isOrganizationAndActingForProfessional$ = this.classification$.pipe(
+    map(({ isProfessional, isOrganization }) => isProfessional && isOrganization)
+  );
+
+  private readonly isOrganizationPossiblyActingForProfessional$ = this.classification$.pipe(
+    map(({ isOrganization }) => isOrganization)
+  );
   override isProfessional(): Observable<boolean> {
     return this.isProfessional$;
   }
@@ -161,25 +140,44 @@ export class WcAuthService extends AuthService {
   }
 
   override oidc(): Observable<OIDC | null> {
-    return this.getClaims().pipe(
-      map(claims => {
-        const organizations = claims?.[USER_PROFILE_CLAIM_KEY]?.[ORGANIZATIONS_CLAIM_KEY];
+    return this.getClaims().pipe(map(claims => this.findOrganization(claims)?.oidc ?? null));
+  }
 
-        const keys = Array.isArray(organizations)
-          ? organizations.flatMap(org => Object.keys(org)).map(k => k.toLowerCase())
-          : [];
-
-        const match = Object.values(OIDC).find(oidc => keys.includes(oidc.toLowerCase()));
-        return match ?? null;
-      })
+  private currentContext(): Observable<AuthContext> {
+    return this.context$.pipe(
+      first(context => context !== null),
+      map(context => context as AuthContext)
     );
   }
 
-  private getIdToken(): Observable<IdToken | string | null> {
-    return this.ready$.pipe(
-      first(ready => ready),
-      switchMap(async () => (typeof this._getIdToken === 'function' ? this._getIdToken() : this._getAccessToken()))
+  private claimsOf(context: AuthContext): Observable<IdToken | null> {
+    return defer(async () =>
+      typeof context.getIdToken === 'function' ? context.getIdToken() : context.getAccessToken()
+    ).pipe(map(token => (typeof token === 'string' ? this.decodeJwt<IdToken>(token) : token)));
+  }
+
+  private resourceAccessOf(context: AuthContext, audience: string): Observable<AccessToken | null> {
+    return defer(() => context.getAccessToken(audience)).pipe(
+      map(token => (token === null ? null : this.decodeJwt<AccessToken>(token))),
+      catchError(() => of(null))
     );
+  }
+
+  private findOrganization(claims: IdToken | null): { oidc: OIDC; nihii: string | undefined } | undefined {
+    const organizations = claims?.[USER_PROFILE_CLAIM_KEY]?.[ORGANIZATIONS_CLAIM_KEY];
+    if (!Array.isArray(organizations)) {
+      return undefined;
+    }
+
+    for (const oidc of Object.values(OIDC)) {
+      for (const organization of organizations) {
+        const key = Object.keys(organization).find(k => k.toLowerCase() === oidc.toLowerCase());
+        if (key) {
+          return { oidc, nihii: (organization as Record<string, { nihii?: string } | undefined>)[key]?.nihii };
+        }
+      }
+    }
+    return undefined;
   }
 
   private userProfileHasProfessionalKey(userProfile?: UserProfile, resourceAccess?: ResourceAccess): boolean {
@@ -188,7 +186,7 @@ export class WcAuthService extends AuthService {
     }
 
     if (resourceAccess) {
-      const roles = resourceAccess[CLIENT_ID].roles;
+      const roles = resourceAccess[CLIENT_ID]?.roles;
       return Array.isArray(roles) && roles.includes('admin');
     }
 
@@ -203,7 +201,7 @@ export class WcAuthService extends AuthService {
     }
 
     if (resourceAccess) {
-      const roles = resourceAccess[CLIENT_ID].roles;
+      const roles = resourceAccess[CLIENT_ID]?.roles;
       return Array.isArray(roles) && roles.includes('organization');
     }
 
@@ -211,13 +209,6 @@ export class WcAuthService extends AuthService {
   }
 
   override getConnectedOrganizationNihii(): Observable<string | undefined> {
-    return combineLatest([this.getClaims(), this.oidc()]).pipe(
-      map(([claims, oidc]) => {
-        if (!claims || !oidc) {
-          return undefined;
-        }
-        return claims.userProfile?.organizations?.[0]?.[oidc]?.nihii;
-      })
-    );
+    return this.getClaims().pipe(map(claims => this.findOrganization(claims)?.nihii));
   }
 }
